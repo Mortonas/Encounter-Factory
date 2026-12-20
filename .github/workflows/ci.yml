@@ -1,0 +1,44 @@
+name: Public preview checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Assemble and audit the public release tree
+        id: release-tree
+        shell: bash
+        run: |
+          source_kind=$(node -e 'const m = require("./release/public-release-manifest.json"); console.log(m.sourceRevision === "0".repeat(40) && m.sourceTree === "0".repeat(40) && m.rightsReviewRevision === "0".repeat(64) ? "development" : "public")')
+          if [ "$source_kind" = development ]; then
+            node scripts/public-release/generate-controlled-files.mjs --check
+            public_root="$RUNNER_TEMP/encounter-public"
+            node scripts/public-release/assemble-public.mjs --revision="$(git rev-parse HEAD)" --output="$public_root"
+          else
+            public_root="$GITHUB_WORKSPACE"
+            node scripts/public-release/check-public-release.mjs --public-tree --require-docker
+          fi
+          echo "directory=$public_root" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+        working-directory: ${{ steps.release-tree.outputs.directory }}
+      - run: npm run typecheck
+        working-directory: ${{ steps.release-tree.outputs.directory }}
+      - run: npm run lint
+        working-directory: ${{ steps.release-tree.outputs.directory }}
+      - run: npm test
+        working-directory: ${{ steps.release-tree.outputs.directory }}
+      - run: npm run build
+        working-directory: ${{ steps.release-tree.outputs.directory }}
